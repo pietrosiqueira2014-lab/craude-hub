@@ -16,12 +16,14 @@ local rootPart = character:WaitForChild("HumanoidRootPart")
 
 local FLY_SPEED = 60
 local VERTICAL_SPEED = 40
-local JOY_RADIUS = 45
+local JOY_MAX = 42
 local walkSpeed = 16
 local jumpPower = 50
 local flying = false
 local noclip = false
 local infiniteJump = false
+local fullBright = false
+local savedLighting = nil
 local minimized = false
 local closed = false
 local joystickVector = Vector2.zero
@@ -77,6 +79,41 @@ end
 
 local function setGravity(value)
 	workspace.Gravity = math.clamp(value, 0, 1000)
+end
+
+local function setFullBright(state)
+	fullBright = state
+	if state then
+		if not savedLighting then
+			savedLighting = {
+				ClockTime = Lighting.ClockTime,
+				Brightness = Lighting.Brightness,
+				Ambient = Lighting.Ambient,
+				OutdoorAmbient = Lighting.OutdoorAmbient,
+				Technology = Lighting.Technology,
+				ExposureCompensation = Lighting.ExposureCompensation,
+				FogEnd = Lighting.FogEnd,
+				GlobalShadows = Lighting.GlobalShadows,
+			}
+		end
+		Lighting.ClockTime = 14
+		Lighting.Brightness = 2
+		Lighting.Ambient = Color3.fromRGB(255, 255, 255)
+		Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
+		pcall(function()
+			Lighting.Technology = Enum.Technology.Voxel
+		end)
+		Lighting.ExposureCompensation = 0.35
+		Lighting.FogEnd = 100000
+		Lighting.GlobalShadows = false
+	elseif savedLighting then
+		for key, value in pairs(savedLighting) do
+			pcall(function()
+				Lighting[key] = value
+			end)
+		end
+		savedLighting = nil
+	end
 end
 
 local function bindCharacter(newCharacter)
@@ -238,7 +275,7 @@ gui.Enabled = false
 gui.Parent = player:WaitForChild("PlayerGui")
 
 local panel = Instance.new("Frame")
-panel.Size = UDim2.fromOffset(240, 360)
+panel.Size = UDim2.fromOffset(240, 380)
 panel.Position = UDim2.new(0, panelStartOffset.X, 0, panelStartOffset.Y)
 panel.BackgroundColor3 = WHITE
 panel.BorderSizePixel = 0
@@ -366,20 +403,27 @@ local jumpButton = makeButton("Infinite Jump [J]: OFF", 92, function()
 	styleToggle(jumpButton, "Infinite Jump [J]: ", infiniteJump)
 end)
 
-makeField("WalkSpeed", 140, 16, setWalkSpeed)
-makeField("JumpPower", 174, 50, setJumpPower)
-makeField("Gravity", 208, workspace.Gravity, setGravity)
+local brightButton = makeButton("Full Bright [B]: OFF", 132, function()
+	setFullBright(not fullBright)
+	styleToggle(brightButton, "Full Bright [B]: ", fullBright)
+end)
 
-makeButton("Reset", 250, function()
+makeField("WalkSpeed", 180, 16, setWalkSpeed)
+makeField("JumpPower", 214, 50, setJumpPower)
+makeField("Gravity", 248, workspace.Gravity, setGravity)
+
+makeButton("Reset", 292, function()
 	setFlying(false)
 	setNoclip(false)
 	infiniteJump = false
+	setFullBright(false)
 	setWalkSpeed(16)
 	setJumpPower(50)
 	setGravity(196.2)
 	styleToggle(flyButton, "Fly [F]: ", false)
 	styleToggle(noclipButton, "Noclip [N]: ", false)
 	styleToggle(jumpButton, "Infinite Jump [J]: ", false)
+	styleToggle(brightButton, "Full Bright [B]: ", false)
 	updateTouchVisibility()
 end)
 
@@ -469,8 +513,8 @@ track(UserInputService.InputEnded, function(input)
 end)
 
 local stickBase = Instance.new("Frame")
-stickBase.Size = UDim2.fromOffset(110, 110)
-stickBase.Position = UDim2.new(0, 20, 1, -130)
+stickBase.Size = UDim2.fromOffset(120, 120)
+stickBase.Position = UDim2.new(0, 20, 1, -140)
 stickBase.BackgroundColor3 = WHITE
 stickBase.BackgroundTransparency = 0.35
 stickBase.BorderSizePixel = 0
@@ -480,10 +524,11 @@ stickBase.Parent = gui
 Instance.new("UICorner", stickBase).CornerRadius = UDim.new(1, 0)
 
 local knob = Instance.new("Frame")
-knob.Size = UDim2.fromOffset(44, 44)
-knob.Position = UDim2.fromOffset(33, 33)
+knob.Size = UDim2.fromOffset(48, 48)
+knob.Position = UDim2.fromOffset(36, 36)
 knob.BackgroundColor3 = ORANGE
 knob.BorderSizePixel = 0
+knob.Active = false
 knob.Parent = stickBase
 Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
 
@@ -496,42 +541,54 @@ end
 local function updateStickFromPosition(position)
 	local center = stickBase.AbsolutePosition + stickBase.AbsoluteSize / 2
 	local delta = position - center
-	if delta.Magnitude > JOY_RADIUS then
-		delta = delta.Unit * JOY_RADIUS
+	if delta.Magnitude > JOY_MAX then
+		delta = delta.Unit * JOY_MAX
 	end
-	knob.Position = UDim2.fromOffset(55 + delta.X - 22, 55 + delta.Y - 22)
+	knob.Position = UDim2.fromOffset(60 + delta.X - 24, 60 + delta.Y - 24)
 	if delta.Magnitude < 6 then
 		joystickVector = Vector2.zero
 	else
-		joystickVector = delta / JOY_RADIUS
+		joystickVector = delta / JOY_MAX
 	end
 end
 
-track(UserInputService.InputBegan, function(input)
+local function endStick(input)
+	if input ~= activeTouch then return end
+	activeTouch = nil
+	joystickVector = Vector2.zero
+	knob.Position = UDim2.fromOffset(36, 36)
+end
+
+local function beginStick(input)
 	if closed or not flying or minimized or not gui.Enabled or not stickBase.Visible then return end
 	if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
 	if activeTouch == nil and inStick(input.Position) then
 		activeTouch = input
 		updateStickFromPosition(input.Position)
 	end
-end)
+end
 
-track(UserInputService.InputChanged, function(input)
-	if closed then return end
-	if input == activeTouch and input.UserInputType == Enum.UserInputType.Touch then
-		updateStickFromPosition(input.Position)
-	elseif activeTouch and activeTouch.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement then
+stickBase.InputBegan:Connect(beginStick)
+track(UserInputService.InputBegan, beginStick)
+
+stickBase.InputChanged:Connect(function(input)
+	if input == activeTouch then
 		updateStickFromPosition(input.Position)
 	end
 end)
 
-local function endStick(input)
-	if input ~= activeTouch then return end
-	activeTouch = nil
-	joystickVector = Vector2.zero
-	knob.Position = UDim2.fromOffset(33, 33)
-end
+track(UserInputService.InputChanged, function(input)
+	if closed then return end
+	if input == activeTouch then
+		if input.UserInputState == Enum.UserInputState.End then
+			endStick(input)
+		else
+			updateStickFromPosition(input.Position)
+		end
+	end
+end)
 
+stickBase.InputEnded:Connect(endStick)
 track(UserInputService.InputEnded, endStick)
 
 local function makeHoldButton(text, position, onChange)
@@ -586,7 +643,7 @@ function updateTouchVisibility()
 		joystickVector = Vector2.zero
 		upHeld = false
 		downHeld = false
-		knob.Position = UDim2.fromOffset(33, 33)
+		knob.Position = UDim2.fromOffset(36, 36)
 	end
 end
 
@@ -602,6 +659,9 @@ track(UserInputService.InputBegan, function(input, gameProcessed)
 	elseif input.KeyCode == Enum.KeyCode.J then
 		infiniteJump = not infiniteJump
 		styleToggle(jumpButton, "Infinite Jump [J]: ", infiniteJump)
+	elseif input.KeyCode == Enum.KeyCode.B then
+		setFullBright(not fullBright)
+		styleToggle(brightButton, "Full Bright [B]: ", fullBright)
 	elseif input.KeyCode == Enum.KeyCode.G then
 		gui.Enabled = not gui.Enabled
 	end
