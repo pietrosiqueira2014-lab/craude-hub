@@ -9,11 +9,16 @@ local rootPart = character:WaitForChild("HumanoidRootPart")
 
 local FLY_SPEED = 60
 local VERTICAL_SPEED = 40
+local JOY_RADIUS = 45
 local walkSpeed = 16
 local jumpPower = 50
 local flying = false
 local noclip = false
 local infiniteJump = false
+local joystickVector = Vector2.zero
+local activeTouch = nil
+local upHeld = false
+local downHeld = false
 local originalCollide = {}
 
 local function setFlying(state)
@@ -86,8 +91,12 @@ local function updateFly()
 	if UserInputService:IsKeyDown(Enum.KeyCode.S) then move -= forward end
 	if UserInputService:IsKeyDown(Enum.KeyCode.D) then move += right end
 	if UserInputService:IsKeyDown(Enum.KeyCode.A) then move -= right end
-	if UserInputService:IsKeyDown(Enum.KeyCode.Space) then move += Vector3.new(0, 1, 0) end
-	if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.C) then move -= Vector3.new(0, 1, 0) end
+	if UserInputService:IsKeyDown(Enum.KeyCode.Space) or upHeld then move += Vector3.new(0, 1, 0) end
+	if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.C) or downHeld then move -= Vector3.new(0, 1, 0) end
+
+	if joystickVector.Magnitude > 0.05 then
+		move += forward * (-joystickVector.Y) + right * joystickVector.X
+	end
 
 	if move.Magnitude > 0 then
 		move = move.Unit
@@ -101,7 +110,7 @@ local function updateFly()
 end
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "UniversalHub"
+gui.Name = "CraudeHub"
 gui.ResetOnSpawn = false
 gui.Parent = player:WaitForChild("PlayerGui")
 
@@ -119,7 +128,7 @@ title.Size = UDim2.new(1, -24, 0, 30)
 title.Position = UDim2.fromOffset(12, 10)
 title.BackgroundTransparency = 1
 title.TextColor3 = Color3.fromRGB(235, 238, 245)
-title.Text = "Universal Hub"
+title.Text = "Craude Hub"
 title.Font = Enum.Font.GothamBold
 title.TextSize = 17
 title.TextXAlignment = Enum.TextXAlignment.Left
@@ -178,6 +187,7 @@ end
 local flyButton = makeButton("Fly [F]: OFF", 48, function()
 	setFlying(not flying)
 	flyButton.Text = "Fly [F]: " .. (flying and "ON" or "OFF")
+	updateTouchVisibility()
 end)
 
 local noclipButton = makeButton("Noclip [N]: OFF", 88, function()
@@ -204,13 +214,124 @@ makeButton("Reset", 286, function()
 	flyButton.Text = "Fly [F]: OFF"
 	noclipButton.Text = "Noclip [N]: OFF"
 	jumpButton.Text = "Infinite Jump [J]: OFF"
+	updateTouchVisibility()
 end)
+
+local stickBase = Instance.new("Frame")
+stickBase.Size = UDim2.fromOffset(110, 110)
+stickBase.Position = UDim2.new(0, 20, 1, -130)
+stickBase.BackgroundColor3 = Color3.fromRGB(40, 44, 58)
+stickBase.BackgroundTransparency = 0.45
+stickBase.BorderSizePixel = 0
+stickBase.Active = true
+stickBase.Visible = false
+stickBase.Parent = gui
+Instance.new("UICorner", stickBase).CornerRadius = UDim.new(1, 0)
+
+local knob = Instance.new("Frame")
+knob.Size = UDim2.fromOffset(44, 44)
+knob.Position = UDim2.fromOffset(33, 33)
+knob.BackgroundColor3 = Color3.fromRGB(120, 160, 240)
+knob.BorderSizePixel = 0
+knob.Parent = stickBase
+Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+local function updateStick(input)
+	local center = stickBase.AbsolutePosition + stickBase.AbsoluteSize / 2
+	local delta = input.Position - center
+	if delta.Magnitude > JOY_RADIUS then
+		delta = delta.Unit * JOY_RADIUS
+	end
+	knob.Position = UDim2.fromOffset(55 + delta.X - 22, 55 + delta.Y - 22)
+	if delta.Magnitude < 6 then
+		joystickVector = Vector2.zero
+	else
+		joystickVector = delta / JOY_RADIUS
+	end
+end
+
+stickBase.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		if activeTouch == nil then
+			activeTouch = input
+			updateStick(input)
+		end
+	end
+end)
+
+stickBase.InputChanged:Connect(function(input)
+	if input == activeTouch then
+		updateStick(input)
+	end
+end)
+
+local function endStick(input)
+	if input ~= activeTouch then return end
+	activeTouch = nil
+	joystickVector = Vector2.zero
+	knob.Position = UDim2.fromOffset(33, 33)
+end
+
+stickBase.InputEnded:Connect(endStick)
+
+local function makeHoldButton(text, position, onChange)
+	local button = Instance.new("TextButton")
+	button.Size = UDim2.fromOffset(56, 56)
+	button.Position = position
+	button.BackgroundColor3 = Color3.fromRGB(55, 60, 78)
+	button.BackgroundTransparency = 0.2
+	button.TextColor3 = Color3.new(1, 1, 1)
+	button.Text = text
+	button.Font = Enum.Font.GothamBold
+	button.TextSize = 22
+	button.Visible = false
+	button.Parent = gui
+	Instance.new("UICorner", button).CornerRadius = UDim.new(1, 0)
+
+	local held = false
+	local function setHeld(state)
+		if held == state then return end
+		held = state
+		button.BackgroundColor3 = state and Color3.fromRGB(80, 140, 220) or Color3.fromRGB(55, 60, 78)
+		onChange(state)
+	end
+
+	button.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+			setHeld(true)
+		end
+	end)
+	button.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+			setHeld(false)
+		end
+	end)
+
+	return button
+end
+
+local upButton = makeHoldButton("▲", UDim2.new(1, -76, 1, -130), function(state) upHeld = state end)
+local downButton = makeHoldButton("▼", UDim2.new(1, -76, 1, -66), function(state) downHeld = state end)
+
+function updateTouchVisibility()
+	stickBase.Visible = flying
+	upButton.Visible = flying
+	downButton.Visible = flying
+	if not flying then
+		activeTouch = nil
+		joystickVector = Vector2.zero
+		upHeld = false
+		downHeld = false
+		knob.Position = UDim2.fromOffset(33, 33)
+	end
+end
 
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if gameProcessed then return end
 	if input.KeyCode == Enum.KeyCode.F then
 		setFlying(not flying)
 		flyButton.Text = "Fly [F]: " .. (flying and "ON" or "OFF")
+		updateTouchVisibility()
 	elseif input.KeyCode == Enum.KeyCode.N then
 		setNoclip(not noclip)
 		noclipButton.Text = "Noclip [N]: " .. (noclip and "ON" or "OFF")
