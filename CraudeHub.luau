@@ -1,6 +1,13 @@
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
+
+local ORANGE = Color3.fromRGB(255, 115, 0)
+local WHITE = Color3.fromRGB(255, 255, 255)
+local DARK = Color3.fromRGB(40, 40, 45)
+local SOFT = Color3.fromRGB(240, 240, 242)
 
 local player = Players.LocalPlayer
 local character = player.Character or player.CharacterAdded:Wait()
@@ -15,11 +22,18 @@ local jumpPower = 50
 local flying = false
 local noclip = false
 local infiniteJump = false
+local minimized = false
+local closed = false
 local joystickVector = Vector2.zero
 local activeTouch = nil
 local upHeld = false
 local downHeld = false
 local originalCollide = {}
+local connections = {}
+
+local function track(signal, fn)
+	table.insert(connections, signal:Connect(fn))
+end
 
 local function setFlying(state)
 	if not humanoid or not rootPart then return end
@@ -75,7 +89,7 @@ local function bindCharacter(newCharacter)
 end
 
 local function updateFly()
-	if not flying or not rootPart then return end
+	if closed or not flying or not rootPart then return end
 	local camera = workspace.CurrentCamera
 	if not camera then return end
 
@@ -109,44 +123,190 @@ local function updateFly()
 	)
 end
 
+local loadingGui = Instance.new("ScreenGui")
+loadingGui.Name = "CraudeHubLoading"
+loadingGui.ResetOnSpawn = false
+loadingGui.DisplayOrder = 100
+loadingGui.Parent = player:WaitForChild("PlayerGui")
+
+local loadingDim = Instance.new("Frame")
+loadingDim.Size = UDim2.fromScale(1, 1)
+loadingDim.BackgroundColor3 = Color3.fromRGB(15, 15, 18)
+loadingDim.BackgroundTransparency = 0.35
+loadingDim.BorderSizePixel = 0
+loadingDim.Parent = loadingGui
+
+local blur = Instance.new("BlurEffect")
+blur.Size = 0
+blur.Parent = Lighting
+
+local function makeClaudeMark(parent, diameter)
+	local holder = Instance.new("Frame")
+	holder.Size = UDim2.fromOffset(diameter, diameter)
+	holder.BackgroundTransparency = 1
+	holder.Parent = parent
+
+	local spokes = 10
+	for i = 1, spokes do
+		local degrees = (i - 1) * (360 / spokes)
+		local angle = math.rad(degrees)
+		local offset = diameter * 0.24
+		local spoke = Instance.new("Frame")
+		spoke.Size = UDim2.fromOffset(diameter * 0.09, diameter * 0.32)
+		spoke.Position = UDim2.new(0.5, math.sin(angle) * offset, 0.5, -math.cos(angle) * offset)
+		spoke.AnchorPoint = Vector2.new(0.5, 0.5)
+		spoke.BackgroundColor3 = ORANGE
+		spoke.BorderSizePixel = 0
+		spoke.Rotation = degrees
+		spoke.Parent = holder
+		Instance.new("UICorner", spoke).CornerRadius = UDim.new(1, 0)
+	end
+
+	local face = Instance.new("Frame")
+	face.Size = UDim2.fromOffset(diameter * 0.30, diameter * 0.30)
+	face.Position = UDim2.fromScale(0.5, 0.5)
+	face.AnchorPoint = Vector2.new(0.5, 0.5)
+	face.BackgroundColor3 = WHITE
+	face.BorderSizePixel = 0
+	face.Parent = holder
+	Instance.new("UICorner", face).CornerRadius = UDim.new(1, 0)
+
+	for _, x in ipairs({ -0.055, 0.055 }) do
+		local eye = Instance.new("Frame")
+		eye.Size = UDim2.fromOffset(diameter * 0.04, diameter * 0.10)
+		eye.Position = UDim2.new(0.5 + x, 0, 0.5, 0)
+		eye.AnchorPoint = Vector2.new(0.5, 0.5)
+		eye.BackgroundColor3 = ORANGE
+		eye.BorderSizePixel = 0
+		eye.Parent = face
+		Instance.new("UICorner", eye).CornerRadius = UDim.new(1, 0)
+	end
+
+	return holder
+end
+
+local mark = makeClaudeMark(loadingGui, 130)
+mark.Position = UDim2.new(0.5, 0, 0.5, -45)
+mark.AnchorPoint = Vector2.new(0.5, 0.5)
+
+local loadingTitle = Instance.new("TextLabel")
+loadingTitle.Size = UDim2.new(0, 300, 0, 36)
+loadingTitle.Position = UDim2.new(0.5, 0, 0.5, 50)
+loadingTitle.AnchorPoint = Vector2.new(0.5, 0.5)
+loadingTitle.BackgroundTransparency = 1
+loadingTitle.TextColor3 = WHITE
+loadingTitle.Text = "Craude Hub"
+loadingTitle.Font = Enum.Font.GothamBold
+loadingTitle.TextSize = 26
+loadingTitle.Parent = loadingGui
+
+local loadingSub = Instance.new("TextLabel")
+loadingSub.Size = UDim2.new(0, 300, 0, 24)
+loadingSub.Position = UDim2.new(0.5, 0, 0.5, 84)
+loadingSub.AnchorPoint = Vector2.new(0.5, 0.5)
+loadingSub.BackgroundTransparency = 1
+loadingSub.TextColor3 = ORANGE
+loadingSub.Text = "Carregando..."
+loadingSub.Font = Enum.Font.Gotham
+loadingSub.TextSize = 15
+loadingSub.Parent = loadingGui
+
+local barBg = Instance.new("Frame")
+barBg.Size = UDim2.fromOffset(240, 6)
+barBg.Position = UDim2.new(0.5, 0, 0.5, 112)
+barBg.AnchorPoint = Vector2.new(0.5, 0.5)
+barBg.BackgroundColor3 = Color3.fromRGB(70, 70, 78)
+barBg.BorderSizePixel = 0
+barBg.Parent = loadingGui
+Instance.new("UICorner", barBg).CornerRadius = UDim.new(1, 0)
+
+local barFill = Instance.new("Frame")
+barFill.Size = UDim2.fromOffset(0, 6)
+barFill.BackgroundColor3 = ORANGE
+barFill.BorderSizePixel = 0
+barFill.Parent = barBg
+Instance.new("UICorner", barFill).CornerRadius = UDim.new(1, 0)
+
 local gui = Instance.new("ScreenGui")
 gui.Name = "CraudeHub"
 gui.ResetOnSpawn = false
+gui.Enabled = false
 gui.Parent = player:WaitForChild("PlayerGui")
 
 local panel = Instance.new("Frame")
-panel.Size = UDim2.fromOffset(240, 330)
+panel.Size = UDim2.fromOffset(240, 360)
 panel.Position = UDim2.fromOffset(20, 90)
-panel.BackgroundColor3 = Color3.fromRGB(28, 30, 38)
-panel.BackgroundTransparency = 0.08
+panel.BackgroundColor3 = WHITE
 panel.BorderSizePixel = 0
 panel.Parent = gui
-Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 10)
+Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 12)
+
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, 0, 0, 40)
+header.BackgroundColor3 = ORANGE
+header.BorderSizePixel = 0
+header.Parent = panel
+Instance.new("UICorner", header).CornerRadius = UDim.new(0, 12)
+
+local headerCover = Instance.new("Frame")
+headerCover.Size = UDim2.new(1, 0, 0, 12)
+headerCover.Position = UDim2.new(0, 0, 1, -12)
+headerCover.BackgroundColor3 = ORANGE
+headerCover.BorderSizePixel = 0
+headerCover.Parent = header
 
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -24, 0, 30)
-title.Position = UDim2.fromOffset(12, 10)
+title.Size = UDim2.new(1, -96, 1, 0)
+title.Position = UDim2.fromOffset(12, 0)
 title.BackgroundTransparency = 1
-title.TextColor3 = Color3.fromRGB(235, 238, 245)
+title.TextColor3 = WHITE
 title.Text = "Craude Hub"
 title.Font = Enum.Font.GothamBold
 title.TextSize = 17
 title.TextXAlignment = Enum.TextXAlignment.Left
-title.Parent = panel
+title.Parent = header
+
+local function makeHeaderButton(symbol, x, callback)
+	local button = Instance.new("TextButton")
+	button.Size = UDim2.fromOffset(30, 28)
+	button.Position = UDim2.fromOffset(x, 6)
+	button.BackgroundColor3 = WHITE
+	button.BackgroundTransparency = 0.12
+	button.TextColor3 = WHITE
+	button.Text = symbol
+	button.Font = Enum.Font.GothamBold
+	button.TextSize = 18
+	button.Parent = header
+	Instance.new("UICorner", button).CornerRadius = UDim.new(0, 6)
+	button.MouseButton1Click:Connect(callback)
+	return button
+end
+
+local content = Instance.new("Frame")
+content.Size = UDim2.new(1, 0, 1, -40)
+content.Position = UDim2.new(0, 0, 0, 40)
+content.BackgroundTransparency = 1
+content.Parent = panel
 
 local function makeButton(text, y, callback)
 	local button = Instance.new("TextButton")
 	button.Size = UDim2.new(1, -24, 0, 32)
 	button.Position = UDim2.fromOffset(12, y)
-	button.BackgroundColor3 = Color3.fromRGB(55, 60, 78)
-	button.TextColor3 = Color3.new(1, 1, 1)
+	button.BackgroundColor3 = SOFT
+	button.TextColor3 = DARK
 	button.Text = text
 	button.Font = Enum.Font.GothamSemibold
 	button.TextSize = 14
-	button.Parent = panel
-	Instance.new("UICorner", button).CornerRadius = UDim.new(0, 6)
+	button.Parent = content
+	Instance.new("UICorner", button).CornerRadius = UDim.new(0, 8)
 	button.MouseButton1Click:Connect(callback)
 	return button
+end
+
+local function styleToggle(button, label, state)
+	button.BackgroundColor3 = state and ORANGE or SOFT
+	button.TextColor3 = state and WHITE or DARK
+	button.Text = label .. (state and "ON" or "OFF")
 end
 
 local function makeField(label, y, default, callback)
@@ -154,25 +314,26 @@ local function makeField(label, y, default, callback)
 	textLabel.Size = UDim2.new(0, 100, 0, 26)
 	textLabel.Position = UDim2.fromOffset(12, y)
 	textLabel.BackgroundTransparency = 1
-	textLabel.TextColor3 = Color3.fromRGB(200, 205, 220)
+	textLabel.TextColor3 = DARK
 	textLabel.Text = label
 	textLabel.Font = Enum.Font.Gotham
 	textLabel.TextSize = 13
 	textLabel.TextXAlignment = Enum.TextXAlignment.Left
-	textLabel.Parent = panel
+	textLabel.Parent = content
 
 	local box = Instance.new("TextBox")
 	box.Size = UDim2.new(0, 100, 0, 26)
 	box.Position = UDim2.fromOffset(128, y)
-	box.BackgroundColor3 = Color3.fromRGB(45, 48, 60)
-	box.TextColor3 = Color3.new(1, 1, 1)
+	box.BackgroundColor3 = SOFT
+	box.TextColor3 = DARK
 	box.Text = tostring(default)
 	box.Font = Enum.Font.Gotham
 	box.TextSize = 13
-	box.Parent = panel
+	box.Parent = content
 	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
 
 	box.FocusLost:Connect(function(enterPressed)
+		if closed then return end
 		if not enterPressed then return end
 		local value = tonumber(box.Text)
 		if value then
@@ -184,44 +345,76 @@ local function makeField(label, y, default, callback)
 	end)
 end
 
-local flyButton = makeButton("Fly [F]: OFF", 48, function()
+local flyButton = makeButton("Fly [F]: OFF", 12, function()
 	setFlying(not flying)
-	flyButton.Text = "Fly [F]: " .. (flying and "ON" or "OFF")
+	styleToggle(flyButton, "Fly [F]: ", flying)
 	updateTouchVisibility()
 end)
 
-local noclipButton = makeButton("Noclip [N]: OFF", 88, function()
+local noclipButton = makeButton("Noclip [N]: OFF", 52, function()
 	setNoclip(not noclip)
-	noclipButton.Text = "Noclip [N]: " .. (noclip and "ON" or "OFF")
+	styleToggle(noclipButton, "Noclip [N]: ", noclip)
 end)
 
-local jumpButton = makeButton("Infinite Jump [J]: OFF", 128, function()
+local jumpButton = makeButton("Infinite Jump [J]: OFF", 92, function()
 	infiniteJump = not infiniteJump
-	jumpButton.Text = "Infinite Jump [J]: " .. (infiniteJump and "ON" or "OFF")
+	styleToggle(jumpButton, "Infinite Jump [J]: ", infiniteJump)
 end)
 
-makeField("WalkSpeed", 176, 16, setWalkSpeed)
-makeField("JumpPower", 210, 50, setJumpPower)
-makeField("Gravity", 244, workspace.Gravity, setGravity)
+makeField("WalkSpeed", 140, 16, setWalkSpeed)
+makeField("JumpPower", 174, 50, setJumpPower)
+makeField("Gravity", 208, workspace.Gravity, setGravity)
 
-makeButton("Reset", 286, function()
+makeButton("Reset", 250, function()
 	setFlying(false)
 	setNoclip(false)
 	infiniteJump = false
 	setWalkSpeed(16)
 	setJumpPower(50)
 	setGravity(196.2)
-	flyButton.Text = "Fly [F]: OFF"
-	noclipButton.Text = "Noclip [N]: OFF"
-	jumpButton.Text = "Infinite Jump [J]: OFF"
+	styleToggle(flyButton, "Fly [F]: ", false)
+	styleToggle(noclipButton, "Noclip [N]: ", false)
+	styleToggle(jumpButton, "Infinite Jump [J]: ", false)
 	updateTouchVisibility()
+end)
+
+local minimizeButton = makeHeaderButton("—", 176, function()
+	setMinimized(not minimized)
+end)
+
+local function setMinimized(state)
+	minimized = state
+	content.Visible = not state
+	panel.Size = state and UDim2.fromOffset(240, 40) or UDim2.fromOffset(240, 360)
+	minimizeButton.Text = state and "+" or "—"
+	if state then
+		activeTouch = nil
+		joystickVector = Vector2.zero
+		upHeld = false
+		downHeld = false
+	end
+	updateTouchVisibility()
+end
+
+makeHeaderButton("×", 208, function()
+	closed = true
+	setFlying(false)
+	setNoclip(false)
+	joystickVector = Vector2.zero
+	upHeld = false
+	downHeld = false
+	for _, connection in ipairs(connections) do
+		connection:Disconnect()
+	end
+	table.clear(connections)
+	gui:Destroy()
 end)
 
 local stickBase = Instance.new("Frame")
 stickBase.Size = UDim2.fromOffset(110, 110)
 stickBase.Position = UDim2.new(0, 20, 1, -130)
-stickBase.BackgroundColor3 = Color3.fromRGB(40, 44, 58)
-stickBase.BackgroundTransparency = 0.45
+stickBase.BackgroundColor3 = WHITE
+stickBase.BackgroundTransparency = 0.35
 stickBase.BorderSizePixel = 0
 stickBase.Active = true
 stickBase.Visible = false
@@ -231,7 +424,7 @@ Instance.new("UICorner", stickBase).CornerRadius = UDim.new(1, 0)
 local knob = Instance.new("Frame")
 knob.Size = UDim2.fromOffset(44, 44)
 knob.Position = UDim2.fromOffset(33, 33)
-knob.BackgroundColor3 = Color3.fromRGB(120, 160, 240)
+knob.BackgroundColor3 = ORANGE
 knob.BorderSizePixel = 0
 knob.Parent = stickBase
 Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
@@ -251,6 +444,7 @@ local function updateStick(input)
 end
 
 stickBase.InputBegan:Connect(function(input)
+	if closed then return end
 	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
 		if activeTouch == nil then
 			activeTouch = input
@@ -260,6 +454,7 @@ stickBase.InputBegan:Connect(function(input)
 end)
 
 stickBase.InputChanged:Connect(function(input)
+	if closed then return end
 	if input == activeTouch then
 		updateStick(input)
 	end
@@ -278,9 +473,9 @@ local function makeHoldButton(text, position, onChange)
 	local button = Instance.new("TextButton")
 	button.Size = UDim2.fromOffset(56, 56)
 	button.Position = position
-	button.BackgroundColor3 = Color3.fromRGB(55, 60, 78)
+	button.BackgroundColor3 = WHITE
 	button.BackgroundTransparency = 0.2
-	button.TextColor3 = Color3.new(1, 1, 1)
+	button.TextColor3 = ORANGE
 	button.Text = text
 	button.Font = Enum.Font.GothamBold
 	button.TextSize = 22
@@ -292,16 +487,19 @@ local function makeHoldButton(text, position, onChange)
 	local function setHeld(state)
 		if held == state then return end
 		held = state
-		button.BackgroundColor3 = state and Color3.fromRGB(80, 140, 220) or Color3.fromRGB(55, 60, 78)
+		button.BackgroundColor3 = state and ORANGE or WHITE
+		button.TextColor3 = state and WHITE or ORANGE
 		onChange(state)
 	end
 
 	button.InputBegan:Connect(function(input)
+		if closed then return end
 		if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
 			setHeld(true)
 		end
 	end)
 	button.InputEnded:Connect(function(input)
+		if closed then return end
 		if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
 			setHeld(false)
 		end
@@ -314,10 +512,11 @@ local upButton = makeHoldButton("▲", UDim2.new(1, -76, 1, -130), function(stat
 local downButton = makeHoldButton("▼", UDim2.new(1, -76, 1, -66), function(state) downHeld = state end)
 
 function updateTouchVisibility()
-	stickBase.Visible = flying
-	upButton.Visible = flying
-	downButton.Visible = flying
-	if not flying then
+	local show = flying and not minimized and not closed
+	stickBase.Visible = show
+	upButton.Visible = show
+	downButton.Visible = show
+	if not show then
 		activeTouch = nil
 		joystickVector = Vector2.zero
 		upHeld = false
@@ -326,31 +525,32 @@ function updateTouchVisibility()
 	end
 end
 
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if gameProcessed then return end
+track(UserInputService.InputBegan, function(input, gameProcessed)
+	if closed or gameProcessed then return end
 	if input.KeyCode == Enum.KeyCode.F then
 		setFlying(not flying)
-		flyButton.Text = "Fly [F]: " .. (flying and "ON" or "OFF")
+		styleToggle(flyButton, "Fly [F]: ", flying)
 		updateTouchVisibility()
 	elseif input.KeyCode == Enum.KeyCode.N then
 		setNoclip(not noclip)
-		noclipButton.Text = "Noclip [N]: " .. (noclip and "ON" or "OFF")
+		styleToggle(noclipButton, "Noclip [N]: ", noclip)
 	elseif input.KeyCode == Enum.KeyCode.J then
 		infiniteJump = not infiniteJump
-		jumpButton.Text = "Infinite Jump [J]: " .. (infiniteJump and "ON" or "OFF")
+		styleToggle(jumpButton, "Infinite Jump [J]: ", infiniteJump)
 	elseif input.KeyCode == Enum.KeyCode.G then
 		gui.Enabled = not gui.Enabled
 	end
 end)
 
-UserInputService.JumpRequest:Connect(function()
+track(UserInputService.JumpRequest, function()
+	if closed then return end
 	if infiniteJump and humanoid and humanoid.Health > 0 and not flying then
 		humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
 	end
 end)
 
-RunService.Stepped:Connect(function()
-	if not noclip or not character then return end
+track(RunService.Stepped, function()
+	if closed or not noclip or not character then return end
 	for _, part in ipairs(character:GetDescendants()) do
 		if part:IsA("BasePart") then
 			if originalCollide[part] == nil then
@@ -361,5 +561,28 @@ RunService.Stepped:Connect(function()
 	end
 end)
 
-player.CharacterAdded:Connect(bindCharacter)
-RunService.RenderStepped:Connect(updateFly)
+track(player.CharacterAdded, bindCharacter)
+track(RunService.RenderStepped, updateFly)
+
+TweenService:Create(blur, TweenInfo.new(1.3, Enum.EasingStyle.Quad), { Size = 24 }):Play()
+TweenService:Create(barFill, TweenInfo.new(1.6, Enum.EasingStyle.Quad), { Size = UDim2.fromOffset(240, 6) }):Play()
+
+local spinConnection = RunService.RenderStepped:Connect(function(dt)
+	mark.Rotation = (mark.Rotation + dt * 90) % 360
+end)
+
+task.wait(1.8)
+spinConnection:Disconnect()
+
+TweenService:Create(blur, TweenInfo.new(0.5), { Size = 0 }):Play()
+for _, obj in ipairs(loadingGui:GetDescendants()) do
+	if obj:IsA("Frame") then
+		TweenService:Create(obj, TweenInfo.new(0.5), { BackgroundTransparency = 1 }):Play()
+	elseif obj:IsA("TextLabel") then
+		TweenService:Create(obj, TweenInfo.new(0.5), { TextTransparency = 1 }):Play()
+	end
+end
+task.wait(0.5)
+blur:Destroy()
+loadingGui:Destroy()
+gui.Enabled = true
