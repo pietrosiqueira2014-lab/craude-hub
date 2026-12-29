@@ -28,6 +28,10 @@ local joystickVector = Vector2.zero
 local activeTouch = nil
 local upHeld = false
 local downHeld = false
+local dragging = false
+local dragInput = nil
+local dragStartPos = Vector2.zero
+local panelStartOffset = Vector2.new(20, 90)
 local originalCollide = {}
 local connections = {}
 
@@ -235,7 +239,7 @@ gui.Parent = player:WaitForChild("PlayerGui")
 
 local panel = Instance.new("Frame")
 panel.Size = UDim2.fromOffset(240, 360)
-panel.Position = UDim2.fromOffset(20, 90)
+panel.Position = UDim2.new(0, panelStartOffset.X, 0, panelStartOffset.Y)
 panel.BackgroundColor3 = WHITE
 panel.BorderSizePixel = 0
 panel.Parent = gui
@@ -245,6 +249,7 @@ local header = Instance.new("Frame")
 header.Size = UDim2.new(1, 0, 0, 40)
 header.BackgroundColor3 = ORANGE
 header.BorderSizePixel = 0
+header.Active = true
 header.Parent = panel
 Instance.new("UICorner", header).CornerRadius = UDim.new(0, 12)
 
@@ -378,15 +383,31 @@ makeButton("Reset", 250, function()
 	updateTouchVisibility()
 end)
 
+local miniButton = Instance.new("TextButton")
+miniButton.Size = UDim2.fromOffset(54, 54)
+miniButton.Position = UDim2.fromOffset(20, 90)
+miniButton.BackgroundColor3 = WHITE
+miniButton.Text = ""
+miniButton.BorderSizePixel = 0
+miniButton.Visible = false
+miniButton.Parent = gui
+Instance.new("UICorner", miniButton).CornerRadius = UDim.new(0, 12)
+local miniMark = makeClaudeMark(miniButton, 40)
+miniMark.Position = UDim2.fromScale(0.5, 0.5)
+miniMark.AnchorPoint = Vector2.new(0.5, 0.5)
+
+local setMinimized
 local minimizeButton = makeHeaderButton("—", 176, function()
 	setMinimized(not minimized)
 end)
 
-local function setMinimized(state)
+setMinimized = function(state)
 	minimized = state
-	content.Visible = not state
-	panel.Size = state and UDim2.fromOffset(240, 40) or UDim2.fromOffset(240, 360)
-	minimizeButton.Text = state and "+" or "—"
+	panel.Visible = not state
+	miniButton.Visible = state
+	minimizeButton.Text = "—"
+	dragging = false
+	dragInput = nil
 	if state then
 		activeTouch = nil
 		joystickVector = Vector2.zero
@@ -395,6 +416,11 @@ local function setMinimized(state)
 	end
 	updateTouchVisibility()
 end
+
+miniButton.MouseButton1Click:Connect(function()
+	if closed then return end
+	setMinimized(false)
+end)
 
 makeHeaderButton("×", 208, function()
 	closed = true
@@ -408,6 +434,38 @@ makeHeaderButton("×", 208, function()
 	end
 	table.clear(connections)
 	gui:Destroy()
+end)
+
+local function updateDrag(position)
+	local delta = position - dragStartPos
+	local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080)
+	local x = math.clamp(panelStartOffset.X + delta.X, 0, math.max(0, viewport.X - panel.Size.X.Offset))
+	local y = math.clamp(panelStartOffset.Y + delta.Y, 0, math.max(0, viewport.Y - panel.AbsoluteSize.Y))
+	panel.Position = UDim2.new(0, x, 0, y)
+end
+
+header.InputBegan:Connect(function(input)
+	if closed or minimized then return end
+	if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+	local localX = input.Position.X - header.AbsolutePosition.X
+	if localX > 170 then return end
+	dragging = true
+	dragInput = input
+	dragStartPos = input.Position
+	panelStartOffset = Vector2.new(panel.Position.X.Offset, panel.Position.Y.Offset)
+end)
+
+track(UserInputService.InputChanged, function(input)
+	if dragging and input == dragInput then
+		updateDrag(input.Position)
+	end
+end)
+
+track(UserInputService.InputEnded, function(input)
+	if input == dragInput then
+		dragging = false
+		dragInput = nil
+	end
 end)
 
 local stickBase = Instance.new("Frame")
@@ -429,9 +487,15 @@ knob.BorderSizePixel = 0
 knob.Parent = stickBase
 Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
 
-local function updateStick(input)
+local function inStick(position)
 	local center = stickBase.AbsolutePosition + stickBase.AbsoluteSize / 2
-	local delta = input.Position - center
+	local radius = stickBase.AbsoluteSize.X / 2 + 40
+	return (position - center).Magnitude <= radius
+end
+
+local function updateStickFromPosition(position)
+	local center = stickBase.AbsolutePosition + stickBase.AbsoluteSize / 2
+	local delta = position - center
 	if delta.Magnitude > JOY_RADIUS then
 		delta = delta.Unit * JOY_RADIUS
 	end
@@ -443,20 +507,21 @@ local function updateStick(input)
 	end
 end
 
-stickBase.InputBegan:Connect(function(input)
-	if closed then return end
-	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-		if activeTouch == nil then
-			activeTouch = input
-			updateStick(input)
-		end
+track(UserInputService.InputBegan, function(input)
+	if closed or not flying or minimized or not gui.Enabled or not stickBase.Visible then return end
+	if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+	if activeTouch == nil and inStick(input.Position) then
+		activeTouch = input
+		updateStickFromPosition(input.Position)
 	end
 end)
 
-stickBase.InputChanged:Connect(function(input)
+track(UserInputService.InputChanged, function(input)
 	if closed then return end
-	if input == activeTouch then
-		updateStick(input)
+	if input == activeTouch and input.UserInputType == Enum.UserInputType.Touch then
+		updateStickFromPosition(input.Position)
+	elseif activeTouch and activeTouch.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement then
+		updateStickFromPosition(input.Position)
 	end
 end)
 
@@ -467,7 +532,7 @@ local function endStick(input)
 	knob.Position = UDim2.fromOffset(33, 33)
 end
 
-stickBase.InputEnded:Connect(endStick)
+track(UserInputService.InputEnded, endStick)
 
 local function makeHoldButton(text, position, onChange)
 	local button = Instance.new("TextButton")
